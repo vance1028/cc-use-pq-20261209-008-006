@@ -3,6 +3,7 @@ import { bundleFileLimit, verifyPortable } from '../lib/archive/portable.mjs';
 import { Casebook } from '../lib/casebook/service.mjs';
 import { CaseStore } from '../lib/casebook/store.mjs';
 import { EvidenceError, requireEvidence } from '../lib/checks.mjs';
+import { verifyDisclosure } from '../lib/disclosure/verify.mjs';
 import { maxPacketBytes } from '../lib/trace/wire.mjs';
 
 const jsonLimit = 4 * 1024 * 1024;
@@ -51,12 +52,19 @@ const commands = new Map([
   ['seal', { syntax: 'seal <案件>', run: (api, name) => api.seal(name) }],
   ['verify', { syntax: 'verify <案件>', run: (api, name) => api.verify(name) }],
   ['bundle', { syntax: 'bundle <案件>', run: (api, name) => api.bundle(name) }],
+  ['disclosure', { syntax: 'disclosure <案件> <委托文件>', run: (api, name, file) =>
+    api.disclosure(name, json(file)) }],
+  ['review-disclosure', { syntax: 'review-disclosure <案件> <披露复核文件>', run: (api, name, file) =>
+    api.reviewDisclosure(name, json(file)) }],
   ['compare', { syntax: 'compare <基准案件> <候选案件>', run: (api, left, right) => api.compare(left, right) }],
   ['release', { syntax: 'release <版本>', run: (api, release) => api.release(release) }]
 ]);
 
 function usage() {
-  return ['用法', '  node bin/boreal.mjs check-bundle <档案文件> <封存摘要>', ...[...commands.values()].map(command =>
+  return ['用法',
+    '  node bin/boreal.mjs check-bundle <档案文件> <封存摘要>',
+    '  node bin/boreal.mjs check-disclosure <披露档案文件> <披露摘要>',
+    ...[...commands.values()].map(command =>
     `  node bin/boreal.mjs --db <数据库> ${command.syntax}`)].join('\n');
 }
 
@@ -68,6 +76,11 @@ function run(args) {
   if (args[0] === 'check-bundle') {
     requireEvidence(args.length === 3, 'usage', usage());
     console.log(JSON.stringify(verifyPortable(json(args[1], bundleFileLimit), args[2]), null, 2));
+    return;
+  }
+  if (args[0] === 'check-disclosure') {
+    requireEvidence(args.length === 3, 'usage', usage());
+    console.log(JSON.stringify(verifyDisclosure(json(args[1], bundleFileLimit), args[2]), null, 2));
     return;
   }
   const [flag, path, name, ...argumentsList] = args;

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
+import { verifyDisclosure } from '../lib/disclosure/verify.mjs';
 import { catalog, demoPackets } from '../fixtures/synthetic.mjs';
 
 const directory = mkdtempSync(join(tmpdir(), 'boreal-'));
@@ -76,6 +77,38 @@ try {
   assert.equal(delta.comparable, true);
   assert.equal(delta.operations[0].change.fallback, -1);
   assert.equal(run('compare', 'migration', 'loss').comparable, false);
+
+  // 外部审核：仅委托 sign 操作、部分区间的最小披露档案，审核方独立重放核验。
+  const delegationPath = write('delegation.json', JSON.stringify({ operation: 'sign', fromSeq: 6, toSeq: 10 }));
+  const disclosure = run('disclosure', 'migration', delegationPath);
+  const disclosurePath = write('disclosure.json', JSON.stringify(disclosure));
+  const auditor = spawnSync(process.execPath, [bin, 'check-disclosure', disclosurePath, disclosure.seal],
+    { encoding: 'utf8' });
+  assert.equal(auditor.status, 0, auditor.stderr);
+  const audited = JSON.parse(auditor.stdout);
+  assert.equal(audited.verified, true);
+  assert.equal(audited.coverage.runCoverage, 'partial-run-window');
+  assert.equal(audited.coverage.partialRun, true);
+  assert.deepEqual(audited.conclusion.samples.map(sample => [sample.start, sample.end, sample.mode]),
+    [[7, 8, 'pqc']]);
+  const disclosedText = JSON.stringify(disclosure.manifest);
+  for (const secret of ['migration-provider', 'classic-provider', 'migrationSign', 'housekeeping', 'verify']) {
+    assert.equal(disclosedText.includes(secret), false, `披露档案泄露 ${secret}`);
+  }
+  assert.equal(disclosedText.includes('"pc"'), true);
+  // 无内部案件库环境下，错误摘要必须被拒绝。
+  const wrongSeal = spawnSync(process.execPath, [bin, 'check-disclosure', disclosurePath, 'a'.repeat(64)],
+    { encoding: 'utf8' });
+  assert.equal(wrongSeal.status, 1);
+  assert.match(wrongSeal.stderr, /wrong-seal/);
+  // 内部复核确认抽取完整且脱敏合规。
+  const reviewPath = write('review.json', JSON.stringify({
+    delegation: { operation: 'sign', fromSeq: 6, toSeq: 10 }, manifest: disclosure.manifest
+  }));
+  const review = run('review-disclosure', 'migration', reviewPath);
+  assert.equal(review.passed, true);
+  assert.equal(review.inScopeCalls, 1);
+  assert.equal(verifyDisclosure(disclosure.manifest, disclosure.seal).verified, true);
   console.log(JSON.stringify(release));
 } finally {
   rmSync(directory, { recursive: true, force: true });
